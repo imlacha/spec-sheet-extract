@@ -1,0 +1,102 @@
+# ============================================================
+# Datasheet Extractor  — .gitignore
+# ============================================================
+
+# ─────────────────────────────────────────────
+# 🔒 金鑰與機密設定（絕對不進 Git）
+# ─────────────────────────────────────────────
+.env
+src/.env
+*.pem
+*.key
+
+# ─────────────────────────────────────────────
+# 📦 Python 環境與快取
+# ─────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+env/
+
+# ─────────────────────────────────────────────
+# 🗃️ marker_results/ — OCR 預渲染快取
+# 包含數 MB 的 JPEG 截圖與 Markdown，不適合進 Git
+# 如需共享，使用 DVC 或外部儲存桶
+# ─────────────────────────────────────────────
+marker_results/
+
+# ─────────────────────────────────────────────
+# 📊 所有歷史版本的 JSON 抽取輸出結果（大量實驗輸出）
+# ─────────────────────────────────────────────
+extraction_results*.json
+extraction_results*.csv
+single_test_result*.json
+result_BAS16.json
+test_result.json
+
+# ─────────────────────────────────────────────
+# 📋 所有 validation_report 文字輸出（大量歷史報告）
+# ─────────────────────────────────────────────
+validation_report*.txt
+validation_report2.txt
+
+# ─────────────────────────────────────────────
+# 🧪 Scratch / 暫存 / 測試用腳本
+# ─────────────────────────────────────────────
+scratch/
+scratch_*.py
+temp_workspace/
+results/
+*.txt
+!readme.md
+*.ipynb
+
+# ─────────────────────────────────────────────
+# 🗂️ 遺留版本腳本（V1~V6，僅供本地對照參考）
+# ─────────────────────────────────────────────
+extract_datasheets.py
+extract_v2_marker.py
+extract_v3_hybrid.py
+extract_v4_agentic.py
+extract_v5_ensemble.py
+extract_v6.py
+extract_v6_cloner.py
+preprocess_marker.py
+main.py
+validate_results.py
+validate_results_v2.py
+validate_v3_pro.py
+
+# ─────────────────────────────────────────────
+# 📁 資料集 PDF 與 Ground Truth（受版權保護，不上船）
+# 如需共享請另行討論授權或使用 Git LFS
+# ─────────────────────────────────────────────
+資料集/
+
+# ─────────────────────────────────────────────
+# 🖥️ OS / IDE 系統檔案
+# ─────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ─────────────────────────────────────────────
+# 📝 雜項文字資料
+# ─────────────────────────────────────────────
+BAS16_text.txt
+sample_text.txt
+!readme.md
+!requirements.txt
+!src/main.py
