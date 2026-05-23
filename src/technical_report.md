@@ -1,7 +1,11 @@
+# 工業級電子零件規格書高精度自動抽取系統 技術報告
+**[English Version](technical_report_en.md) | [中文版本](technical_report.md)**
+
 ## Industrial-Grade Datasheet Specification Extraction Pipeline Technical Report
 
 ---
 
+## 1. 執行摘要 (Executive Summary)
 本報告詳細說明**工業級電子零件規格書高精度自動抽取系統** 的核心系統架構、微服務通訊、大模型代理協同及工程設計考量。
 
 本系統針對電子元器件規格書（PDF 格式）中高度複雜的電氣參數表格與機械機構向量圖，建構了一套**基於微服務 Model Context Protocol (MCP) 與 LangGraph 狀態機（StateGraph）協調的雙代理自我校準（Dual-Agent Self-Correction）**抽取管線。系統已完全模組化，並透過 FastAPI 異步生命週期管理，掛載極致美觀且具備動態指標看板的 Gradio 網頁介面。
@@ -49,8 +53,8 @@ flowchart TD
         %% parse_node
         M -->|呼叫 DocServer| N{檢查 local 快取是否有 md/meta?}
         N -->|快取命中| O1[直接載入 pre-extracted 數據]
-        N -->|快取缺失| O2[🔒 獲取執行緒鎖 _marker_lock<br/>執行重型 Marker 模型轉 Markdown]
-        O2 --> O3[🔓 釋放執行緒鎖]
+        N -->|快取缺失| O2[獲取執行緒鎖 _marker_lock<br/>執行重型 Marker 模型轉 Markdown]
+        O2 --> O3[釋放執行緒鎖]
         
         O1 --> P[PyMuPDF 2.2x 智慧渲染關鍵頁面<br/>保存圖片至硬碟，防 stdio pipe 阻塞]
         O3 --> P
@@ -94,7 +98,7 @@ flowchart TD
 
 ```
 c:\Users\USER\Desktop\0508_datasheet\
-├── 📂 src/                          # 核心原始碼目錄
+├── src/                             # 核心原始碼目錄
 │   ├── __init__.py
 │   ├── config.py                    # 安全管理：Azure OpenAI 金鑰與端點環境變數設定
 │   ├── models.py                    # 強型別核心：Pydantic V2 數據結構定義與原生幾何防呆檢查 (py_sanity_check)
@@ -105,8 +109,8 @@ c:\Users\USER\Desktop\0508_datasheet\
 │   ├── main.py                      # FastAPI 主入口：掛載 Gradio 路由並以 Lifespan 託管 MCP 進程
 │   └── requirements.txt             # 生產環境依賴清單
 │
-├── 📂 資料集/                       # 原始 PDF 規格書存放處
-├── 📂 marker_results/               # 本地預渲染的 OCR 快取（.md 與 TOC _meta.json）
+├── 資料集/                          # 原始 PDF 規格書存放處
+├── marker_results/                  # 本地預渲染的 OCR 快取（.md 與 TOC _meta.json）
 ├── validate_ultra.py                 # 嚴格的物理公差自動化比對與 Ground Truth 驗證腳本
 └── technical_report.md              # 本技術報告
 ```
@@ -115,7 +119,7 @@ c:\Users\USER\Desktop\0508_datasheet\
 
 ## 4. 模組化程式碼技術細節 (Modular System Implementation)
 
-### 4.1 🔌 `src/mcp_client.py` & `src/mcp_server.py`：微服務架構與 Windows 執行緒優化
+### 4.1 `src/mcp_client.py` & `src/mcp_server.py`：微服務架構與 Windows 執行緒優化
 系統將「文件解析 (doc)」、「規格抽取 (extract)」、「視覺與邏輯審查 (audit)」完全拆分為獨立運行的 MCP 微服務子進程。
 *   **Stdio 子進程生命週期託管**：
     `MultiServerMCPClient` 使用 `StdioServerParameters` 在應用啟動時，通過當前進程的 Python 解譯器 (`sys.executable`) 啟動三個 `FastMCP` 子進程：
@@ -130,7 +134,7 @@ c:\Users\USER\Desktop\0508_datasheet\
 *   **硬碟傳輸優化以防 Stdio Pipe Deadlock**：
     傳統 MCP 大量傳輸 Base64 影像資料會造成 Windows stdio 緩衝區滿載而引發進程死鎖。本系統對此進行了**硬碟快取優化**：`render_pages` 會將高清 JPG 圖片寫入臨時工作目錄並僅傳遞「絕對路徑列表」，極大地減少了標準 I/O 通道負擔。
 
-### 4.2 🧠 `src/agent.py`：基於 LangGraph StateGraph 的代理狀態機
+### 4.2 `src/agent.py`：基於 LangGraph StateGraph 的代理狀態機
 `src/agent.py` 透過 LangGraph 實作了一個具備自我修正機制的狀態機（StateGraph）：
 1.  **全局狀態字典 (`AgentState`)**：維護整個抽取管線的生命週期，包括解析出的 markdown、高清影像路徑、抽取 JSON、已累積的對話歷史 (`messages_history`)、審查回饋以及重試次數。
 2.  **節點（Nodes）與狀態轉移**：
@@ -146,8 +150,8 @@ c:\Users\USER\Desktop\0508_datasheet\
     ```
 4.  **Best-Guess Fallback（最佳猜測回退機制）**：若達最大修正次數（3次）後 QA 仍未亮綠燈，系統會在 `run_extraction_agent` 中自動回退並回傳在多次嘗試中「防呆錯誤數最少」的備用結果（`best_parsed_data`），保證 100% 的生產可用性。
 
-### 4.3 📐 `src/models.py`：Pydantic 強約束與自適應物理防呆層 (防作弊核心)
-為確保系統具備高度的跨封裝泛化能力，系統拒絕引入任何硬編碼的晶片尺寸數值上限（例如：拒絕編寫 SOT-23 長度小於 3.1mm 的硬代碼）。
+### 4.3 `src/models.py`：Pydantic 強約束與自適應物理防呆層 (防作弊核心)
+為確保系統具備高度的跨封裝泛化能力，系統拒絕引入 any 硬編碼的晶片尺寸數值上限（例如：拒絕編寫 SOT-23 長度小於 3.1mm 的硬代碼）。
 `py_sanity_check` 完全依靠**相對幾何特徵 (Relative Invariants) 與比例不變量**來判斷：
 *   **通用側視高度 (Height) 不變量**：本體側視厚度是最小的維度，高度必然小於長度與寬度 (`height < length` 且 `height < width`)。
 *   **引腳/本體軸向 (Axis Swap) 檢驗**：
@@ -155,7 +159,7 @@ c:\Users\USER\Desktop\0508_datasheet\
 *   **載帶口袋尺寸排除比例 (Aspect Ratio Check)**：
     對於 SOD 封裝，為判定高度是否誤取自載帶 pockets（口袋深度 Ko 通常比晶片本體厚得多），系統檢測其幾何比例。若厚度相對於寬度大於 `0.85` (`height >= 0.85 * width`)，則判定誤取自 Packaging Tape 表格，指示模型重新從 Outline 圖面讀取。
 
-### 4.4 🌐 `src/main.py` & `src/ui.py`：FastAPI Lifespan 與 Gradio 三表連動
+### 4.4 `src/main.py` & `src/ui.py`：FastAPI Lifespan 與 Gradio 三表連動
 *   **FastAPI Lifespan** 透過異步協程啟動全局客戶端：
     ```python
     @asynccontextmanager
@@ -173,7 +177,7 @@ c:\Users\USER\Desktop\0508_datasheet\
 為確保本系統在沒有硬編碼數值上下限（No Hardcoded Upper/Lower Bounds）的情況下，依然能達到極限的準確度，我們在 Prompt 與 QA 審查器中建構了嚴格的幾何消歧義：
 
 1.  **排除任何絕對數值提示 (Zero Physical Hints)**：
-    整個 `src/` 資料夾下的 Prompt 模板完全清除了特定零件實體尺寸數值。模型必須 100% 依賴其對機械圖面和符號語意（Symbol Semantics）的空間推理能力，自動定位正確的物理參數。
+    整個 `src/` 資料夾下的 Prompt 模板完全清除了特定零件實體尺寸數值。模型必須 100% 依賴其對機械圖面和符號語意（Symbol Semantics）的空間推理能力，自動定位正確 of 物理參數。
 2.  **焊盤圖對照限制 (Land Pattern Upper-Bounding)**：
     引導模型識別「推薦焊盤尺寸圖（Recommended Land Pattern / Footprint）」，以其外部總跨度（Outer-to-Outer Span）作為幾何的上限邊界（Self-Bounding），防止引腳長度超出焊盤範圍。
 3.  **本體與引腳符號對照 (Lead-Body Disambiguation) - JEDEC vs JEITA 封裝符號自適應解析**：
