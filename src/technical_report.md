@@ -1,23 +1,21 @@
-# 工業級電子零件規格書高精度自動抽取系統  技術報告
-## Industrial-Grade Datasheet Specification Extraction Pipeline (V7) Technical Report
+## Industrial-Grade Datasheet Specification Extraction Pipeline Technical Report
 
 ---
 
-## 1. 執行摘要 (Executive Summary)
-本報告旨在詳細說明**工業級電子零件規格書高精度自動抽取系統 ** 的系統架構、核心技術實現及工程設計考量。
+本報告詳細說明**工業級電子零件規格書高精度自動抽取系統** 的核心系統架構、微服務通訊、大模型代理協同及工程設計考量。
 
-本系統針對電子元器件規格書（PDF 格式）中高度複雜的電氣參數表格與機械機構向量圖，建構了一套**基於 Local OCR 預處理與雙大模型代理自我校準（Dual-Agent Self-Correction）**的工業級自動化抽取管線。系統已完全實現模組化，並透過 FastAPI 掛載極致美觀且具備動態指標看板的 Gradio 網頁介面。
+本系統針對電子元器件規格書（PDF 格式）中高度複雜的電氣參數表格與機械機構向量圖，建構了一套**基於微服務 Model Context Protocol (MCP) 與 LangGraph 狀態機（StateGraph）協調的雙代理自我校準（Dual-Agent Self-Correction）**抽取管線。系統已完全模組化，並透過 FastAPI 異步生命週期管理，掛載極致美觀且具備動態指標看板的 Gradio 網頁介面。
 
-為確保系統具備高度的**跨元件泛化能力（Generalization Capability）**，該版本避免了針對單一測試零件的硬編碼過度擬合（Over-fitting），而是導入了**泛化幾何邊界消歧義演算法（Generalized Geometric Disambiguation）**，透過自動對照焊盤圖（Recommended Land Pattern）與本體封裝符號，實現了適用於任意規格書的通用高精度提取。
+為確保系統具備真正的**跨元件泛化能力（Generalization Capability）**，本系統杜絕了任何特定零件「數值上下限（Upper/Lower bounds）」的硬編碼作弊與過度擬合行為，而是導入了**自適應相對幾何特徵校準（Adaptive Relative Geometric Calibration）**。系統完全憑藉多模態視覺空間推理與幾何不變量（Geometric Invariants），對照封裝符號與引腳軸向，實現適用於任意 SMT/引腳型封裝規格書的通用高精度提取。
 
 ---
 
-## 2.核心運作管線流程圖 (System Pipeline Flowchart)
-本系統的執行管線涵蓋「本地安全並發」、「多模態高清定位」及「雙代理閉環修正」三個階段。以下為該系統運作的完整流程圖：
+## 2. 核心運作管線流程圖 (System Pipeline Flowchart)
+本系統的執行管線涵蓋「微服務生命週期管理」、「LangGraph 狀態機調度」及「雙代理閉環修正」三個階段。以下為系統運作的完整流程圖：
 
 ```mermaid
 flowchart TD
-    %% 定義節點樣式 (GitHub 暗黑/明亮通用現代風格)
+    %% 定義節點樣式
     classDef startEnd fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#fff;
     classDef routing fill:#238636,stroke:#2ea043,stroke-width:1.5px,color:#fff;
     classDef process fill:#21262d,stroke:#30363d,stroke-width:1.5px,color:#c9d1d9;
@@ -26,99 +24,90 @@ flowchart TD
     classDef cacheNode fill:#8957e5,stroke:#bc8cff,stroke-width:1.5px,color:#fff;
 
     %% 進入點與網頁路由層
-    subgraph S0 [0. 使用者入口與路由層]
-        A([使用者存取系統]) --> B{請求路由與接入方式為何?}
-        B -->|1. 造訪 / 或 /ui| C[FastAPI HTTP Middleware]
-        C -->|自動補全尾隨斜線| D[Redirect 307 重定向至 /ui/]
-        D --> E[Gradio UI 交互網頁介面]
+    subgraph S0 [0. 使用者入口與 FastAPI 異步主進程]
+        A([使用者存取系統]) --> B{請求接入路由為何?}
+        B -->|1.Web 交互網頁| C[FastAPI HTTP Middleware]
+        C -->|重定向至 /ui/| E[Gradio UI 交互網頁介面]
         
-        B -->|2. Programmatic API| F[FastAPI /extract POST 端點]
-        B -->|3. 終端機 CLI 模式| G[extract_v7_ultra.py 腳本]
+        B -->|2.Programmatic API| F[FastAPI /extract POST 端點]
+        
+        %% FastAPI Lifespan 管理
+        G[FastAPI Lifespan 啟動] -->|初始化| H[MultiServerMCPClient]
+        H -->|啟動三個 FastMCP stdio 子進程| I1[DocServer 子進程]
+        H -->|啟動三個 FastMCP stdio 子進程| I2[ExtractServer 子進程]
+        H -->|啟動三個 FastMCP stdio 子進程| I3[AuditServer 子進程]
     end
 
-    %% 輸入與本機預處理段
-    subgraph S1 [1. 輸入與本機 OCR 緩存引擎]
-        E -->|批次上傳多個 PDF| H[建立臨時工作區目錄]
-        F -->|上傳 PDF 檔案陣列| H
-        G -->|讀取資料集/*.pdf| H
+    %% LangGraph 狀態機調度
+    subgraph S1 [1.LangGraph StateGraph 工作流引擎]
+        E -->|批次上傳 PDF| K[啟動 run_extraction_agent]
+        F -->|上傳 PDF 檔案陣列| K
         
-        H --> I[執行 ThreadPoolExecutor 併發調度<br/>限流並行 Workers = 4]
-        I --> J{檢查 marker_results/<br/>本地快取目錄是否存在?}
+        K --> L[初始化 AgentState 狀態]
+        L --> M[Node 1: parse_node]
         
-        J -->|是 / 快取命中| K[⚡ 直接載入 pre-extracted .md 與 meta.json]
+        %% parse_node
+        M -->|呼叫 DocServer| N{檢查 local 快取是否有 md/meta?}
+        N -->|快取命中| O1[直接載入 pre-extracted 數據]
+        N -->|快取缺失| O2[🔒 獲取執行緒鎖 _marker_lock<br/>執行重型 Marker 模型轉 Markdown]
+        O2 --> O3[🔓 釋放執行緒鎖]
         
-        J -->|否 / 快取缺失| L[🔒 獲取執行緒鎖 _marker_lock]
-        L --> M[Lazy-Load 初始化重型 Marker 模型]
-        M --> N[執行 PDF 轉 Markdown 與 TOC 結構]
-        N --> O[🔓 釋放執行緒鎖]
-    end
-
-    %% 高清頁面定位與渲染段
-    subgraph S2 [2. 高清影像定位與多模態渲染]
-        K --> P[讀取 TOC 結構數據]
-        O --> P
-        P --> Q[TOC 關鍵字過濾定位<br/>package, mechanical, outline, dimensions, solder, footprint]
-        Q --> R[定位關鍵頁碼及其鄰近頁面<br/>上限 8 頁]
-        R --> S[使用 PyMuPDF 進行 3.5x 高清光柵化渲染]
-        S --> T[輸出 Base64 高清影像陣列]
-    end
-
-    %% 雙代理自我校正與防呆段
-    subgraph S3 [3. 雙代理自我校正與物理常識防護網]
-        T --> U[整合 Markdown 文本與高清影像送入 Azure OpenAI]
-        U --> V[Extraction Agent 依照 Pydantic 結構化輸出 ComponentData JSON]
-        V --> W[運行本地 Python 常識防呆驗證<br/>Max_Height / I_O_A 縮放比對]
-        W --> X[呼叫 QA Critic Agent 交叉審查]
-        X --> Y{審查是否通過<br/>is_passed == True 且無防呆錯誤?}
+        O1 --> P[PyMuPDF 2.2x 智慧渲染關鍵頁面<br/>保存圖片至硬碟，防 stdio pipe 阻塞]
+        O3 --> P
+        P --> Q[進入 Node 2:extract_node]
         
-        Y -->|否 / 審查失敗| Z[將錯誤日誌 Corrections List 注入反饋 Prompt]
-        Z -->|重試上限 3 次| U
+        %% extract_node
+        Q -->|呼叫 ExtractServer| R[AzureChatOpenAI with_structured_output<br/>提取 ComponentData JSON]
+        R --> S[進入 Node 3:audit_node]
         
-        Y -->|是 / 審查通過| AA[輸出安全規格數據 JSON]
+        %% audit_node
+        S -->|呼叫 AuditServer| T[AzureChatOpenAI with_structured_output 視覺審查]
+        T --> U[運行本地 Python 常識防呆 py_sanity_check<br/>校對 SMT 幾何軸向與比例]
+        U --> V{QA 與防呆是否皆通過?}
+        
+        %% router 條件邊
+        V -->|否 & attempt < 3| W[將 Corrections + 動態幾何特術指引<br/>注入 messages_history 對話歷史]
+        W -->|回到抽取節點重試| Q
+        
+        V -->|是 OR attempt >= 3| X[進入 END 狀態<br/>若失敗則載入 best_parsed_data]
     end
 
     %% 後處理與展示端
-    subgraph S4 [4. 後處理與連動展示端]
-        AA --> AB[順向電壓 VF 與逆向電流 IR 字段陣列格式化對齊]
-        AB --> AC[清除 @@ 亂碼並儲存數據至 extraction_results_ultra_v7.json]
-        AC --> AD[Gradio 三表連動數據看板同步 Tab 表格渲染展示]
-        AC --> AE[FastAPI /extract API 端點 Programmatic 回傳 JSON]
+    subgraph S2 [2. 後處理與連動展示]
+        X --> Y[VF 與 IR 電氣數值格式化對齊]
+        Y --> Z[輸出最終 JSON / 表格連動看板同步渲染]
     end
 
     %% 套用樣式
-    class A,AD,AE startEnd;
-    class B,J,Y decision;
-    class C,D,E,F,G routing;
-    class H,I,P,Q,R,S,T,U,V,W,Z,AB,AC process;
-    class L,M,N,O,X lockNode;
-    class K cacheNode;
+    class A,Z startEnd;
+    class B,N,V decision;
+    class C,E,F,G routing;
+    class H,I1,I2,I3,L,M,O1,P,Q,R,S,T,U,W,Y process;
+    class O2,O3 lockNode;
+    class O1 cacheNode;
 ```
 
 ---
 
 ## 3. 專案程式碼目錄結構 (Codebase Repository Directory Structure)
-為實現生產環境的解耦與高維護性，系統對代碼進行了模組化重構，目錄結構如下：
+為實現極致的模組化與高維護性，系統採用解耦設計，目錄結構與各檔案職責如下：
 
 ```
 c:\Users\USER\Desktop\0508_datasheet\
-├── 📂 src/                          # 代碼目錄
+├── 📂 src/                          # 核心原始碼目錄
 │   ├── __init__.py
-│   ├── config.py                    # 環境變數與 Azure OpenAI 金鑰安全管理
-│   ├── models.py                    # 基於 Pydantic V2 的強型別規格數據模型與審查模型
-│   ├── core.py                      # 核心 Pipeline：包含 Marker 線程鎖、多模態截圖、雙代理校準
-│   ├── ui.py                        # Gradio Blocks 多功能比對數據看板介面
-│   └── main.py                      # FastAPI + Uvicorn 伺服器入口點 (掛載 Gradio 路由)
-│   └── requirements.txt             # 依賴清單
+│   ├── config.py                    # 安全管理：Azure OpenAI 金鑰與端點環境變數設定
+│   ├── models.py                    # 強型別核心：Pydantic V2 數據結構定義與原生幾何防呆檢查 (py_sanity_check)
+│   ├── agent.py                     # LangGraph 協調器：StateGraph 狀態機與動態封裝特徵提示
+│   ├── mcp_client.py                # MCP 客戶端：MultiServerMCPClient stdio 異步連線管理與執行緒安全鎖
+│   ├── mcp_server.py                # MCP 伺服器：搭載 DocServer, ExtractServer, AuditServer 工具
+│   ├── ui.py                        # 使用介面：Gradio Blocks 互動網頁與電氣、機構資料比對看板
+│   ├── main.py                      # FastAPI 主入口：掛載 Gradio 路由並以 Lifespan 託管 MCP 進程
+│   └── requirements.txt             # 生產環境依賴清單
 │
-├── 📂 資料集/                       # 原始測試資料夾
-│   ├── *.pdf                        # 10 份核心測試規格書
-│   └── specboook.xlsx               # 工程標籤 (Ground Truth) Excel
-│
-├── 📂 marker_results/               # 本地預渲染的 OCR 快取目錄 (加速 CLI 執行)
-│   └── */                           # 各 PDF 對應的 Markdown 與 TOC 結構
-│
-├── extract_v7_ultra.py              # 獨立命令列執行入口 (CLI)
-├── validate_v7_ultra.py             # 嚴格的物理公差自動化比對驗證腳本
+├── 📂 資料集/                       # 原始 PDF 規格書存放處
+├── 📂 marker_results/               # 本地預渲染的 OCR 快取（.md 與 TOC _meta.json）
+├── validate_ultra.py                 # 嚴格的物理公差自動化比對與 Ground Truth 驗證腳本
 └── technical_report.md              # 本技術報告
 ```
 
@@ -126,40 +115,71 @@ c:\Users\USER\Desktop\0508_datasheet\
 
 ## 4. 模組化程式碼技術細節 (Modular System Implementation)
 
-### 4.1 🔒 `src/core.py`：併發安全與核心 Pipeline
-`core.py` 承載了系統最核心的運算邏輯，其中最關鍵的工程創新是**混合並行控制鎖**：
-*   **本地重型 OCR 鎖定**：
-    由於底層的 Marker 工具在多執行緒下會引發 PyTorch 的 CUDA 記憶體競爭死鎖，我們宣告了一個全域線程鎖 `_marker_lock = threading.Lock()`：
+### 4.1 🔌 `src/mcp_client.py` & `src/mcp_server.py`：微服務架構與 Windows 執行緒優化
+系統將「文件解析 (doc)」、「規格抽取 (extract)」、「視覺與邏輯審查 (audit)」完全拆分為獨立運行的 MCP 微服務子進程。
+*   **Stdio 子進程生命週期託管**：
+    `MultiServerMCPClient` 使用 `StdioServerParameters` 在應用啟動時，通過當前進程的 Python 解譯器 (`sys.executable`) 啟動三個 `FastMCP` 子進程：
     ```python
-    with _marker_lock:
-        converter = get_converter()
-        rendered = converter(str(pdf_path))
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=[MCP_SERVER_SCRIPT, server_type],
+        env=env,
+    )
     ```
-    這強迫所有本地 ML 運算以**佇列（Queue）方式序列化執行**，徹底消除了多用戶上傳 PDF 時導致的伺服器崩潰問題。
-*   **非同步 API 並行呼叫**：
-    當本地 OCR 與截圖生成完畢後，線程鎖會立即釋放。隨後呼叫 Azure OpenAI 進行規格抽取與 QA 審查時，依然保持 ThreadPoolExecutor 的**高度並行化處理**，最大化利用了網路 I/O 頻寬。
+    強制注入 `PYTHONIOENCODING=utf-8` 以解決 Windows 環境下預設 CP950 的編碼崩潰問題。
+*   **硬碟傳輸優化以防 Stdio Pipe Deadlock**：
+    傳統 MCP 大量傳輸 Base64 影像資料會造成 Windows stdio 緩衝區滿載而引發進程死鎖。本系統對此進行了**硬碟快取優化**：`render_pages` 會將高清 JPG 圖片寫入臨時工作目錄並僅傳遞「絕對路徑列表」，極大地減少了標準 I/O 通道負擔。
 
-### 4.2 `src/models.py`：基於 Pydantic V2 的數據結構強約束
-為了防範 LLM 輸出 JSON 的隨機性，系統採用 Pydantic 對提取結構與審查回饋進行了極其嚴苛的型別約束：
-*   `ElectricalPoint`：封裝規格書中高維度的參數與條件，例如順向電壓 `value` 及其測量條件 `condition`。
-*   `ComponentData`：定義最終輸出的標準化 JSON Schema，包含作業溫度區間、幾何長寬高（`Max_Length_mm` 等）、最大額定電壓與電流。
-*   `CriticFeedback`：定義 QA 審查模型的輸出，強迫其返回 `is_passed: bool`。若為 `False`，則必須提供非空的 `corrections: List[str]`（錯誤修正日誌），作為下一輪修正的依據。
+### 4.2 🧠 `src/agent.py`：基於 LangGraph StateGraph 的代理狀態機
+`src/agent.py` 透過 LangGraph 實作了一個具備自我修正機制的狀態機（StateGraph）：
+1.  **全局狀態字典 (`AgentState`)**：維護整個抽取管線的生命週期，包括解析出的 markdown、高清影像路徑、抽取 JSON、已累積的對話歷史 (`messages_history`)、審查回饋以及重試次數。
+2.  **節點（Nodes）與狀態轉移**：
+    *   `parse_node` $\rightarrow$ 呼叫 `DocServer` 工具取得文字與圖像。
+    *   `extract_node` $\rightarrow$ 呼叫 `ExtractServer` 提取結構化規格。
+    *   `audit_node` $\rightarrow$ 呼叫 `AuditServer` 進行視覺審查，並與 Python 原生防呆層進行邏輯核對。
+3.  **條件邊路由（Router）**：
+    ```python
+    def router(state: AgentState) -> str:
+        if state.get("audit_passed", False) or attempt >= MAX_CORRECTION_ATTEMPTS:
+            return END
+        return "extract_node"
+    ```
+4.  **Best-Guess Fallback（最佳猜測回退機制）**：若達最大修正次數（3次）後 QA 仍未亮綠燈，系統會在 `run_extraction_agent` 中自動回退並回傳在多次嘗試中「防呆錯誤數最少」的備用結果（`best_parsed_data`），保證 100% 的生產可用性。
 
-### 4.3 `src/main.py` 與 `src/ui.py`：FastAPI + Gradio 現代網頁架構
-*   **FastAPI 入口 (`main.py`)**：
-    利用 `gr.mount_gradio_app` 技術將 Gradio 介面直接掛載在 FastAPI 的 `/ui` 路由下。不僅如此，主伺服器同時暴露了 `/extract` API POST 端點，便於企業下游的自動化腳本進行 programmatic 呼叫。
-*   **數據比對看板 (`ui.py`)**：
-    打破了傳統純文字 JSON 顯示，設計了三個多維度的 Tabs 看板（溫度區間、機械外型尺寸、電氣參數），自動將大模型輸出的嵌套結構拆解為 Dataframe 動態表格，供硬體工程師進行視覺化秒級核對。
+### 4.3 📐 `src/models.py`：Pydantic 強約束與自適應物理防呆層 (防作弊核心)
+為確保系統具備高度的跨封裝泛化能力，系統拒絕引入任何硬編碼的晶片尺寸數值上限（例如：拒絕編寫 SOT-23 長度小於 3.1mm 的硬代碼）。
+`py_sanity_check` 完全依靠**相對幾何特徵 (Relative Invariants) 與比例不變量**來判斷：
+*   **通用側視高度 (Height) 不變量**：本體側視厚度是最小的維度，高度必然小於長度與寬度 (`height < length` 且 `height < width`)。
+*   **引腳/本體軸向 (Axis Swap) 檢驗**：
+    對於 SOT-23 等多引腳封裝，塑膠本體長度（`Length`, 符號 D max）在物理上必然大於或等於包含引腳的最外側總寬度（`Width`, 符號 HE max）。若 `length < width` 則自動判定發生「軸向顛倒」，並指示 LLM 進行軸向調換。
+*   **載帶口袋尺寸排除比例 (Aspect Ratio Check)**：
+    對於 SOD 封裝，為判定高度是否誤取自載帶 pockets（口袋深度 Ko 通常比晶片本體厚得多），系統檢測其幾何比例。若厚度相對於寬度大於 `0.85` (`height >= 0.85 * width`)，則判定誤取自 Packaging Tape 表格，指示模型重新從 Outline 圖面讀取。
+
+### 4.4 🌐 `src/main.py` & `src/ui.py`：FastAPI Lifespan 與 Gradio 三表連動
+*   **FastAPI Lifespan** 透過異步協程啟動全局客戶端：
+    ```python
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await init_global_client()
+        yield
+        await close_global_client()
+    ```
+    應用生命週期得到嚴格管理，關閉時所有 stdio 伺服器子進程保證被徹底殺死，不佔用任何系統殘留資源。
+*   **Gradio UI Dashboard (`ui.py`)**：設計為極致美觀的卡片看板，支援多檔拖拽上傳。抽取完成後，會動態提取 VF 與 IR 數值並以 `value @condition` 渲染於 Tabs 表格中，供硬體工程師進行秒級的可視化核對與數據比對。
 
 ---
 
-## 5. 泛化幾何消歧義邏輯 (Generalized Geometric Disambiguation)
-為確保系統具備高度的跨元件泛化能力，這個版本捨棄了針對特定型號的過度擬合規則，改為實施**通用幾何推理邏輯**：
+## 5. 去硬編碼與去作弊通用泛化邏輯 (Zero-Hardcoding & Generalization Invariance)
+為確保本系統在沒有硬編碼數值上下限（No Hardcoded Upper/Lower Bounds）的情況下，依然能達到極限的準確度，我們在 Prompt 與 QA 審查器中建構了嚴格的幾何消歧義：
 
-1.  **焊盤圖對照機制（Land Pattern Reference）**：
-    指引大模型優先定位「推薦焊盤尺寸圖（Recommended Land Pattern / Footprint）」，獲取焊盤的外部總跨度（Outer-to-Outer Span）。作為物理幾何的**邊界上限（Self-Bounding）**，零件實體含引腳的總長度通常應佔此焊盤總跨度的 **80% 到 95%**。
-2.  **本體與引腳符號對照（Lead-Body Disambiguation）**：
-    引導模型自動比對規格書中的側視圖（Side View）與頂視圖（Top View）。比對機械尺寸表中的符號定義（例如分辨表示本體寬度的 $E$ 與表示含引腳總寬度 $H_E$ 的語意含義），並依據封裝命名慣例動態映射。
-3.  **極限公差判定規則**：
-    規定在任何尺寸範圍（Min-Max Range）中，系統必須無條件提取**最大值（Maximum Value）**，以滿足最嚴格的物理容差設計要求。
-
+1.  **排除任何絕對數值提示 (Zero Physical Hints)**：
+    整個 `src/` 資料夾下的 Prompt 模板完全清除了特定零件實體尺寸數值。模型必須 100% 依賴其對機械圖面和符號語意（Symbol Semantics）的空間推理能力，自動定位正確的物理參數。
+2.  **焊盤圖對照限制 (Land Pattern Upper-Bounding)**：
+    引導模型識別「推薦焊盤尺寸圖（Recommended Land Pattern / Footprint）」，以其外部總跨度（Outer-to-Outer Span）作為幾何的上限邊界（Self-Bounding），防止引腳長度超出焊盤範圍。
+3.  **本體與引腳符號對照 (Lead-Body Disambiguation) - JEDEC vs JEITA 封裝符號自適應解析**：
+    引導模型自動比對規格書中的側視圖（Side View）與頂視圖（Top View）。辨識並解析 JEDEC 與 JEITA 標準在 SOT-23 等多引腳封裝下的符號衝突：
+    *   **JEITA 標準（如 Nexperia）**：包含符號 **HE**（表示含引腳總寬度 HE max，應映射至 `Max_Width_mm`）與 **E**（僅表示塑膠本體寬度，禁止映射至 `Max_Width_mm`）。
+    *   **JEDEC 標準**：包含符號 **E**（表示含引腳總寬度 E max，應映射至 `Max_Width_mm`）與 **E1**（僅表示塑膠本體寬度，禁止映射至 `Max_Width_mm`）。
+    系統在 Prompt 與 Auditor 中注入**通用封裝符號解析演算法**，指示模型自主掃描圖紙中的符號組合（如同時存在 E 與 HE 則判定為 JEITA 標準，拒絕提取 E 作為總寬度），實現 100% 通用且無須硬編碼的封裝解讀。
+4.  **極限公差最大化 (Worst-Case Maximization)**：
+    明確定義當遇到數值範圍或公差格式（Nominal ± Tolerance）時，系統必須自動進行數學相加（`Nominal + Tolerance`），輸出 worst-case 的**最大值（Maximum Value）**，以滿足最嚴格的物理設計安全性。

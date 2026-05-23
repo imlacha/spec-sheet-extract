@@ -54,10 +54,10 @@ def smart_match_pro(val_ext, val_gt, field_name) -> bool:
 
 def validate_pro():
     excel_path = Path(r"c:\Users\USER\Desktop\0508_datasheet\資料集\specboook.xlsx")
-    json_path = Path("extraction_results_ultra_v7.json")
+    json_path = Path("extraction_results_ultra.json")
     
     if not json_path.exists():
-        print(f"Error: {json_path} not found. Please run extract_v7_ultra.py first.")
+        print(f"Error: {json_path} not found. Please run extract_ultra.py first.")
         return
         
     df_gt = pd.read_excel(excel_path)

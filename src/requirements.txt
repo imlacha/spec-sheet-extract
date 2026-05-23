@@ -160,3 +160,5 @@ wcwidth==0.7.0
 websockets==16.0
 wheel==0.47.0
 wrapt==2.1.2
+langgraph==1.2.0
+fastmcp==3.3.1
