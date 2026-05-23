@@ -31,7 +31,7 @@
 ├── validate_ultra.py                # 嚴格的物理公差自動化比對驗證腳本
 ├── requirements.txt                 # 生產環境依賴清單
 ├── readme.md                        # 本說明文件 (本檔)
-└── main.py                          # [遺留檔] V6 及以前版本的單一入口點 (僅供對照參考)
+
 ```
 
 ## 核心架構與技術棧 (Core Architecture & Tech Stack)
